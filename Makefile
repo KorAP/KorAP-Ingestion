@@ -120,26 +120,39 @@ $(KORAPXMLTOOL_MODELS_PATH)/dereko_domains_s.classifier:
 	mkdir -p $(KORAPXMLTOOL_MODELS_PATH)
 	curl -sL -o $@ https://corpora.ids-mannheim.de/tools/models/$@
 
-$(KORAPXMLTOOL_MODELS_PATH)/german-fast.tagger:
-	mkdir -p $(KORAPXMLTOOL_MODELS_PATH)
-	curl -sL -o $@ https://corpora.ids-mannheim.de/tools/$@
+# CoreNLP's German models (POS tagger, parser and named-entity recognizer) are all
+# taken from the CoreNLP 3.9.2 models jar on Maven Central.
+CORENLP_MODELS_JAR := $(KORAPXMLTOOL_MODELS_PATH)/stanford-corenlp-3.9.2-models-german.jar
+CORENLP_NER_MODEL := $(KORAPXMLTOOL_MODELS_PATH)/german.conll.germeval2014.hgc_175m_600.crf.ser.gz
 
-$(KORAPXMLTOOL_MODELS_PATH)/germanSR.ser.gz:
+$(CORENLP_MODELS_JAR):
 	mkdir -p $(KORAPXMLTOOL_MODELS_PATH)
-	curl -sL -o $@ https://corpora.ids-mannheim.de/tools/$@
+	curl -fsSL -o $@ https://repo1.maven.org/maven2/edu/stanford/nlp/stanford-corenlp/3.9.2/stanford-corenlp-3.9.2-models-german.jar
+
+$(KORAPXMLTOOL_MODELS_PATH)/german-fast.tagger $(KORAPXMLTOOL_MODELS_PATH)/germanSR.ser.gz $(CORENLP_NER_MODEL): | $(CORENLP_MODELS_JAR)
+	unzip -o -j -d $(KORAPXMLTOOL_MODELS_PATH) $(CORENLP_MODELS_JAR) '*/$(notdir $@)'
 
 $(KORAPXMLTOOL_MODELS_PATH)/de-pos-maxent.bin:
 	mkdir -p $(KORAPXMLTOOL_MODELS_PATH)
-	curl -sL -o $@ https://corpora.ids-mannheim.de/tools/$@
+	curl -fsSL -o $@ https://sourceforge.net/projects/opennlp/files/models-1.5/de-pos-maxent.bin/download
 
 $(BUILD_DIR)/%.marmot-malt.zip: $(BUILD_DIR)/%.zip $(KORAPXMLTOOL_MODELS_PATH)/de.marmot $(KORAPXMLTOOL_MODELS_PATH)/german.mco | bin/korapxmltool
 	$(KORAPXMLTOOL) -T marmot:models/de.marmot -P malt:models/german.mco -t zip --force -D $(BUILD_DIR) $<
 
-$(BUILD_DIR)/%.corenlp.zip: $(BUILD_DIR)/%.zip $(KORAPXMLTOOL_MODELS_PATH)/german-fast.tagger $(KORAPXMLTOOL_MODELS_PATH)/germanSR.ser.gz | bin/korapxmltool
-	$(KORAPXMLTOOL) -T corenlp -P corenlp -t zip --force -D $(BUILD_DIR) $<
+# Named-entity recognition in the corenlp foundry (corenlp/ne.xml), off by default
+# until a korapxmltool release supports it (-N). Enable with CORENLP_NER=yes. The
+# layer uses the model's tags (PERSON, LOCATION, ORGANIZATION, MISC);
+# CORENLP_NER_FLAGS=--map-ne-tags maps them to I-PER, I-LOC, I-ORG, I-MISC.
+CORENLP_NER ?= no
+CORENLP_NER_FLAGS ?=
+CORENLP_NER_PREREQ := $(if $(filter yes,$(CORENLP_NER)),$(CORENLP_NER_MODEL))
+CORENLP_NER_ARGS := $(if $(filter yes,$(CORENLP_NER)),-N corenlp:$(CORENLP_NER_MODEL) $(CORENLP_NER_FLAGS))
+
+$(BUILD_DIR)/%.corenlp.zip: $(BUILD_DIR)/%.zip $(KORAPXMLTOOL_MODELS_PATH)/german-fast.tagger $(KORAPXMLTOOL_MODELS_PATH)/germanSR.ser.gz $(CORENLP_NER_PREREQ) | bin/korapxmltool
+	$(KORAPXMLTOOL) -T corenlp:$(KORAPXMLTOOL_MODELS_PATH)/german-fast.tagger -P corenlp:$(KORAPXMLTOOL_MODELS_PATH)/germanSR.ser.gz $(CORENLP_NER_ARGS) -t zip --force -D $(BUILD_DIR) $<
 
 $(BUILD_DIR)/%.opennlp.zip: $(BUILD_DIR)/%.zip $(KORAPXMLTOOL_MODELS_PATH)/de-pos-maxent.bin | bin/korapxmltool
-	$(KORAPXMLTOOL) -T opennlp -t zip --force -D $(BUILD_DIR) $<
+	$(KORAPXMLTOOL) -T opennlp:$(KORAPXMLTOOL_MODELS_PATH)/de-pos-maxent.bin -t zip --force -D $(BUILD_DIR) $<
 
 $(BUILD_DIR)/%.cmc.zip: $(BUILD_DIR)/%.zip | bin/korapxmltool
 	$(KORAPXMLTOOL) -j 1 -A "docker run --rm -i korap/conllu-cmc -s" -l error -F cmc -t zip --force -D $(BUILD_DIR) $<
@@ -214,7 +227,7 @@ $(TARGET_DIR)/index: $(foreach base,$(BASENAMES),$(BUILD_DIR)/$(base).krill.tar)
 
 korap: check-src $(TARGET_DIR)/index
 	mkdir -p '$(KALAMAR_TEMPLATES_DIR)'
-	curl -s https://raw.githubusercontent.com/KorAP/KorAP-Docker/master/compose.yaml | sed 's/64543:64543/$(KORAP_PORT):64543/g' | COMPOSE_PROFILES='export,open,lite' INDEX='$(TARGET_DIR)/index' KALAMAR_TEMPLATES='$(KALAMAR_TEMPLATES_DIR)' $(if $(KALAMAR_INSTANCE),KALAMAR_INSTANCE_DIR='$(KALAMAR_INSTANCE_DIR)') $(if $(KALAMAR_IMAGE),KALAMAR_IMAGE='$(KALAMAR_IMAGE)') docker compose -p korap -f - $(if $(KALAMAR_INSTANCE),-f '$(KALAMAR_INSTANCE_DIR)/compose.instance.yaml') up
+	curl -s https://raw.githubusercontent.com/KorAP/KorAP-Docker/master/compose.yaml | sed 's/64543:64543/$(KORAP_PORT):64543/g' | COMPOSE_PROFILES='export,open,lite' INDEX='$(abspath $(TARGET_DIR))/index' KALAMAR_TEMPLATES='$(KALAMAR_TEMPLATES_DIR)' $(if $(KALAMAR_INSTANCE),KALAMAR_INSTANCE_DIR='$(KALAMAR_INSTANCE_DIR)') $(if $(KALAMAR_IMAGE),KALAMAR_IMAGE='$(KALAMAR_IMAGE)') docker compose -p korap -f - $(if $(KALAMAR_INSTANCE),-f '$(KALAMAR_INSTANCE_DIR)/compose.instance.yaml') up
 
 $(TARGET_DIR)/index.tar.xz: $(TARGET_DIR)/index
 	tar -I 'xz -T0' -C $(dir $<) -cf $@ $(notdir $<)
