@@ -140,9 +140,10 @@ $(BUILD_DIR)/%.marmot-malt.zip: $(BUILD_DIR)/%.zip $(KORAPXMLTOOL_MODELS_PATH)/d
 	$(KORAPXMLTOOL) -T marmot:models/de.marmot -P malt:models/german.mco -t zip --force -D $(BUILD_DIR) $<
 
 # Named-entity recognition in the corenlp foundry (corenlp/ne.xml), off by default
-# until a korapxmltool release supports it (-N). Enable with CORENLP_NER=yes. The
-# layer uses the model's tags (PERSON, LOCATION, ORGANIZATION, MISC);
-# CORENLP_NER_FLAGS=--map-ne-tags maps them to I-PER, I-LOC, I-ORG, I-MISC.
+# until a korapxmltool release supports it (-N). Enable with CORENLP_NER=yes.
+# Entities are written as multi-token spans with short standard tags (PER, LOC,
+# ORG, MISC) and indexed as both spans (<corenlp/ne=PER>) and bare token terms
+# ([corenlp/ne=PER]).
 CORENLP_NER ?= no
 CORENLP_NER_FLAGS ?=
 CORENLP_NER_PREREQ := $(if $(filter yes,$(CORENLP_NER)),$(CORENLP_NER_MODEL))

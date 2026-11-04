@@ -122,9 +122,9 @@ make ANNOTATIONS="marmot-malt tree_tagger spacy corenlp opennlp gender"
 ### Named-entity Recognition (CoreNLP)
 
 The `corenlp` annotation can also recognize named entities (persons, locations,
-organizations, other) and write them as a `corenlp/ne` layer, searchable in KorAP e.g.
-with `[corenlp/ne=PERSON]`. This requires a korapxmltool version with NER support
-(`-N`), so it is off by default for now:
+organizations, other) and write them as a `corenlp/ne` layer, searchable in KorAP both
+as whole multi-token entities (`<corenlp/ne=PER>`) and per token (`[corenlp/ne=PER]`).
+This requires a korapxmltool version with NER support (`-N`), so it is off by default for now:
 
 ```bash
 make CORENLP_NER=yes
@@ -134,11 +134,11 @@ The German CoreNLP models (POS tagger, parser and NER) are taken from the CoreNL
 models jar on Maven Central. Its NER model, `german.conll.germeval2014.hgc_175m_600`,
 did best in a comparison on the GermEval 2014 test set (F1 79.2 on persons, locations
 and organizations, against 68.7 for spaCy's `de_core_news_lg` and about 61 for the older
-CoreNLP models) and is about 2.5 times faster than spaCy. The layer keeps the model's
-tags (`PERSON`, `LOCATION`, `ORGANIZATION`, `MISC`); to get the CoNLL-style tags of the
-KorAP query assistant (`I-PER`, `I-LOC`, `I-ORG`, `I-MISC`) instead, add
-`CORENLP_NER_FLAGS=--map-ne-tags`. An existing `build/*.corenlp.zip` is not rebuilt
-when you switch NER on; delete it first.
+CoreNLP models) and is about 2.5 times faster than spaCy. korapxmltool normalizes the
+tags to the short standard class names (`PER`, `LOC`, `ORG`, `MISC`; outside `O` tokens
+are omitted) and stores each entity as a multi-token span in `corenlp/ne.xml`, indexed in
+Krill as both spans and bare token annotations. An existing `build/*.corenlp.zip` is not
+rebuilt when you switch NER on; delete it first.
 
 ### Topic-domain Classification (stand-off metadata)
 
