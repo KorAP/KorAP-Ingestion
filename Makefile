@@ -49,6 +49,9 @@ TARGET_DIR ?= ./target
 MAX_THREADS ?= 8 # $(shell nproc)
 MAKE ?= make -j $(shell nproc)
 # KORAPXMLTOOL_HEAP ?= $(shell echo "$$(($(MAX_THREADS) * 2500))")
+KORAPXMLTOOL_VERSION ?= 4.4.1
+KORAPXMLTOOL_STAMP := lib/.korapxmltool-$(KORAPXMLTOOL_VERSION).stamp
+KORAPXMLTOOL_URL ?= https://github.com/KorAP/korapxmltool/releases/download/v$(KORAPXMLTOOL_VERSION)/korapxmltool
 KORAPXMLTOOL ?= ./bin/korapxmltool
 KORAPXMLTOOL_MODELS_PATH ?= models
 DOCKER_CPU_SHARES ?= # e.g. 512 for lower priority (default Docker value is 1024)
@@ -98,10 +101,17 @@ lib/Krill-Indexer.jar:
 	mkdir -p lib
 	curl -sL -o $@ https://github.com/korap/Krill/releases/latest/download/Krill-Indexer.jar
 
-bin/korapxmltool:
+$(KORAPXMLTOOL_STAMP):
+	mkdir -p lib
+	touch $@
+
+# A new KORAPXMLTOOL_VERSION re-downloads the tool, but does not rebuild existing
+# artifacts, as these depend on it order-only.
+bin/korapxmltool: $(KORAPXMLTOOL_STAMP)
 	mkdir -p bin
-	curl -sL -o $@ https://github.com/korap/korapxmltool/releases/latest/download/korapxmltool
-	chmod +x $@
+	curl -fsSL -o $@.tmp $(KORAPXMLTOOL_URL)
+	chmod +x $@.tmp
+	mv $@.tmp $@
 
 bin/conllu-gender:
 	mkdir -p bin
