@@ -26,6 +26,16 @@ make KORAP_PORT=64544
 
 Then open the corresponding URL (e.g., http://localhost:64544) in your browser.
 
+### Index format
+
+The index is built with the Krill indexer of the Kustvakt image that
+[KorAP-Docker](https://github.com/KorAP/KorAP-Docker) runs, so that KorAP can
+use it (Kustvakt 2 cannot use the indexes of Kustvakt 1.x and vice versa).
+Set `KUSTVAKT_IMAGE` to index for another Kustvakt image. An index in `target/`
+for another Kustvakt, e.g. one built before KorAP-Docker moved to Kustvakt 2,
+is moved aside to `target/index.<date>` and rebuilt from the Krill tars in
+`build/`; without them, it is upgraded with the index upgrade tool of Krill.
+
 ### Describing your corpus in the user interface
 
 The KorAP UI has a *Corpus* entry in its documentation menu that shows a

@@ -55,16 +55,45 @@ KORAPXMLTOOL_URL ?= https://github.com/KorAP/korapxmltool/releases/download/v$(K
 KORAPXMLTOOL ?= ./bin/korapxmltool
 KORAPXMLTOOL_MODELS_PATH ?= models
 DOCKER_CPU_SHARES ?= # e.g. 512 for lower priority (default Docker value is 1024)
+KORAP_DOCKER_COMPOSE ?= https://raw.githubusercontent.com/KorAP/KorAP-Docker/master/compose.yaml
+# Index with the Kustvakt image that KorAP-Docker runs, as Kustvakt 2 cannot use
+# the indexes of Kustvakt 1.x and vice versa (looked up once, when first needed)
+KUSTVAKT_IMAGE ?= $(eval KUSTVAKT_IMAGE := $(shell curl -sf $(KORAP_DOCKER_COMPOSE) | sed -n 's|.*\(docker\.io/korap/kustvakt:[^"}]*\).*|\1|p' | head -1))$(KUSTVAKT_IMAGE)
 
 .DELETE_ON_ERROR:
 
-.PHONY: all clean test index korap check-src pre-krill krill meta
+.PHONY: all clean test index korap check-src pre-krill krill meta check-index
 
 .PRECIOUS: $(BUILD_DIR)/%.zip $(BUILD_DIR)/%.tree_tagger.zip $(BUILD_DIR)/%.marmot-malt.zip $(BUILD_DIR)/%.spacy.zip $(BUILD_DIR)/%.corenlp.zip $(BUILD_DIR)/%.cmc.zip $(BUILD_DIR)/%.opennlp.zip $(BUILD_DIR)/%.meta.xml $(BUILD_DIR)/%.wikidomain.meta.xml $(BUILD_DIR)/%.krill.tar %.i5.xml
 
 all: check-src korap
 
 index: check-src $(TARGET_DIR)/index
+	@$(MAKE) --no-print-directory check-index
+
+# An index for another Kustvakt than KorAP-Docker's (e.g. of Kustvakt 1.x for
+# Kustvakt 2) is moved aside and rebuilt from the Krill tars, or, without them,
+# upgraded with the index upgrade tool of Krill in the Kustvakt image.
+check-index:
+	@test -d $(TARGET_DIR)/index || exit 0; \
+	docker run --rm -v '$(abspath $(TARGET_DIR))/index:/index:ro,z' $(KUSTVAKT_IMAGE) \
+	  krill-index-upgrade.jar check /index; status=$$?; \
+	if [ $$status = 3 ] || [ $$status = 4 ]; then \
+	  old=index.$$(date +%Y%m%d%H%M%S); mv $(TARGET_DIR)/index $(TARGET_DIR)/$$old; \
+	  if ls $(BUILD_DIR)/*.krill.tar >/dev/null 2>&1; then \
+	    echo "Rebuilding the index for $(KUSTVAKT_IMAGE), keeping the old one in $(TARGET_DIR)/$$old"; \
+	    $(MAKE) --no-print-directory $(TARGET_DIR)/index; \
+	  elif [ $$status = 3 ]; then \
+	    echo "Upgrading the index for $(KUSTVAKT_IMAGE), keeping the old one in $(TARGET_DIR)/$$old"; \
+	    docker run --rm -u $$(id -u):$$(id -g) -v '$(abspath $(TARGET_DIR)):/target:z' $(KUSTVAKT_IMAGE) \
+	      krill-index-upgrade.jar upgrade /target/$$old /target/index; \
+	  else \
+	    mv $(TARGET_DIR)/$$old $(TARGET_DIR)/index; \
+	    echo "No Krill tars in $(BUILD_DIR) to rebuild the index for $(KUSTVAKT_IMAGE) from"; exit 1; \
+	  fi; \
+	elif [ $$status != 0 ] && [ $$status != 5 ]; then \
+	  echo "Cannot check the index with $(KUSTVAKT_IMAGE) (before Kustvakt 2.0.1?), using it as it is"; \
+	fi
 
 check-src:
 	@if [ ! -d "$(SRC_DIR)" ] && [ ! -d "$(TEI_DIR)" ]; then \
@@ -96,10 +125,6 @@ $(BUILD_DIR)/%.tree_tagger.zip: $(BUILD_DIR)/%.zip | bin/korapxmltool
 
 $(BUILD_DIR)/%.spacy.zip: $(BUILD_DIR)/%.zip | bin/korapxmltool
 	$(KORAPXMLTOOL) -P spacy -t zip --force -D $(BUILD_DIR) $<
-
-lib/Krill-Indexer.jar:
-	mkdir -p lib
-	curl -sL -o $@ https://github.com/korap/Krill/releases/latest/download/Krill-Indexer.jar
 
 $(KORAPXMLTOOL_STAMP):
 	mkdir -p lib
@@ -231,14 +256,19 @@ $(BUILD_DIR)/%.krill.tar: $(BUILD_DIR)/%.zip $(foreach ann,$(ANNOTATIONS),$(call
 krill: $(foreach base,$(BASENAMES),$(BUILD_DIR)/$(base).krill.tar) 
 
 $(TARGET_DIR)/index: $(foreach base,$(BASENAMES),$(BUILD_DIR)/$(base).krill.tar) 
-	make lib/Krill-Indexer.jar
-	touch lib/krill.cfg
+	@test -n '$(KUSTVAKT_IMAGE)' || { echo "No Kustvakt image in $(KORAP_DOCKER_COMPOSE), set KUSTVAKT_IMAGE"; exit 1; }
+	@# The Indexer cannot add to an index for another Kustvakt: move it aside
+	@test ! -d $@ || { docker run --rm -v '$(abspath $@):/index:ro,z' $(KUSTVAKT_IMAGE) krill-index-upgrade.jar check /index; \
+	  status=$$?; if [ $$status = 3 ] || [ $$status = 4 ]; then old=$@.$$(date +%Y%m%d%H%M%S); mv $@ $$old; \
+	  echo "Rebuilding the index for $(KUSTVAKT_IMAGE), keeping the old one in $$old"; fi; }
 	mkdir -p $(TARGET_DIR)
-	java -jar lib/Krill-Indexer.jar -c lib/krill.cfg --progress -i $(subst " ",;,$^) -o $@
+	docker run --rm -u $$(id -u):$$(id -g) -v '$(abspath $(BUILD_DIR)):/build:ro,z' -v '$(abspath $(TARGET_DIR)):/target:z' $(KUSTVAKT_IMAGE) \
+	  Krill-Indexer.jar -c /kustvakt/data/kustvakt-lite.conf --progress -i $(addprefix /build/,$(notdir $^)) -o /target/$(notdir $@)
 
 korap: check-src $(TARGET_DIR)/index
+	@$(MAKE) --no-print-directory check-index
 	mkdir -p '$(KALAMAR_TEMPLATES_DIR)'
-	curl -s https://raw.githubusercontent.com/KorAP/KorAP-Docker/master/compose.yaml | sed 's/64543:64543/$(KORAP_PORT):64543/g' | COMPOSE_PROFILES='export,open,lite' INDEX='$(abspath $(TARGET_DIR))/index' KALAMAR_TEMPLATES='$(KALAMAR_TEMPLATES_DIR)' $(if $(KALAMAR_INSTANCE),KALAMAR_INSTANCE_DIR='$(KALAMAR_INSTANCE_DIR)') $(if $(KALAMAR_IMAGE),KALAMAR_IMAGE='$(KALAMAR_IMAGE)') docker compose -p korap -f - $(if $(KALAMAR_INSTANCE),-f '$(KALAMAR_INSTANCE_DIR)/compose.instance.yaml') up
+	curl -s $(KORAP_DOCKER_COMPOSE) | sed 's/64543:64543/$(KORAP_PORT):64543/g' | COMPOSE_PROFILES='export,open,lite' INDEX='$(abspath $(TARGET_DIR))/index' KALAMAR_TEMPLATES='$(KALAMAR_TEMPLATES_DIR)' $(if $(KALAMAR_INSTANCE),KALAMAR_INSTANCE_DIR='$(KALAMAR_INSTANCE_DIR)') $(if $(KALAMAR_IMAGE),KALAMAR_IMAGE='$(KALAMAR_IMAGE)') docker compose -p korap -f - $(if $(KALAMAR_INSTANCE),-f '$(KALAMAR_INSTANCE_DIR)/compose.instance.yaml') up
 
 $(TARGET_DIR)/index.tar.xz: $(TARGET_DIR)/index
 	tar -I 'xz -T0' -C $(dir $<) -cf $@ $(notdir $<)
